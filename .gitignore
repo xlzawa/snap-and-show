@@ -16,12 +16,16 @@ pip-*/
 # 手机端页面的临时预览副本
 web/_preview.html
 
-# 打包产物（build.bat 重新生成）
+# 打包中间产物（build.bat 重新生成）
 build/
-dist/
 _hello/
 _tmpdir/
 docs/_icon_preview.png
+
+# dist/ 里的运行时目录（程序跑起来才有，不入库）
+dist/snap-and-show/logs/
+dist/snap-and-show/certs/
+dist/snap-and-show/download/
 
 # 音频素材：mp3/flac/m4a 不入库（体积大、有版权）
 *.mp3
