@@ -65,15 +65,44 @@ audio.py           pygame 音频：快门音、BGM 列表循环、展示期压�
 video_source.py    phonesense 封装：启动服务、挑手机可达地址、取最新帧
 firewall.py        防火墙规则检查/放行（提权后直接执行放行脚本）
 hotspot.py         移动热点：WinRT 读状态/名称/密码，未开则尝试打开
-config.py          端口、目录、界面、音频参数
+config.py          端口、目录、界面、音频参数（含 exe 的路径分流）
 web/               覆盖 phonesense 的手机端页面（phone.html / dashboard.html）
-tools/hotspot.ps1  热点探测的 PowerShell 备用实现
+tools/hotspot.ps1  热点探测的 PowerShell 实现（app 以子进程调用）
+tools/make_icon.py 用 Pillow 画 assets/app.ico
 assets/shutter.wav 快门音效
 docs/              界面与手机页面截图
 probe.py           纯链路探针（不启动界面，排障用）
 dev_smoke_ui.py    开发自检：合成帧跑一遍界面并截图到 docs/
-run.bat            启动入口
+run.bat            源码运行入口
+snap-and-show.spec PyInstaller 打包配置（onedir）
+build.ps1          打包脚本：PyInstaller → 布置 assets/bgm → 打 zip
+build.bat          build.ps1 的双击入口
 ```
+
+## 打包与分发
+
+```bat
+build.bat
+```
+
+产物（`dist\`）：
+
+```text
+dist\snap-and-show\
+├── snap-and-show.exe      ← 双击启动，直接跑，不需要 .bat
+├── assets\                音效（可替换）
+├── bgm\                   背景音乐（用户自己放）
+├── _internal\             Python 运行时 + web/ + tools/，勿删
+└── 使用说明.txt
+dist\snap-and-show-v1.0.0-win64.zip   ← 直接分发这个
+```
+
+- **onedir** 而不是 onefile：启动快、不需要每次解压到临时目录，杀毒软件误报也少。
+- exe 清单是 `asInvoker`：双击后由程序自己决定是否 `ShellExecute(runas)` 提权，
+  这样既保留「一次 UAC 直接启动」，又留了 `--no-elevate` 用于调试。
+- 体积：目录约 107 MB / zip 约 42 MB。大头是 `winsdk`（40 MB，热点 API）与
+  Python 运行时；`opencv + numpy` 已去掉（JPEG 改用 Pillow 解码，省约 145 MB）。
+- 未做代码签名，首次运行 Windows 可能提示「未知发布者」，点「仍要运行」即可。
 
 ## 配置（`config.py`）
 

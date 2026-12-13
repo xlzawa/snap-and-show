@@ -1,6 +1,6 @@
-﻿phonesense
-opencv-python
+phonesense
 pillow
 pygame
 segno
+psutil
 winsdk==1.0.0b10

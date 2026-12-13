@@ -634,18 +634,25 @@ def relaunch_as_admin() -> bool:
     返回 True 表示已经拉起提升后的进程、当前进程应当退出；False 表示
     用户点了「否」或提权失败，可以继续用普通权限跑（功能大多还在）。
     """
-    exe = sys.executable
-    # 用 pythonw 重启：提权后是独立进程，没有父控制台，避免多弹一个黑窗
-    pythonw = Path(exe).with_name("pythonw.exe")
-    if pythonw.is_file():
-        exe = str(pythonw)
+    if getattr(sys, "frozen", False):
+        # 打包后 sys.executable 就是 snap-and-show.exe：直接重启它自己
+        exe = sys.executable
+        params = subprocess.list2cmdline(sys.argv[1:])
+        workdir = str(Path(exe).parent)
+    else:
+        exe = sys.executable
+        # 用 pythonw 重启：提权后是独立进程，没有父控制台，避免多弹一个黑窗
+        pythonw = Path(exe).with_name("pythonw.exe")
+        if pythonw.is_file():
+            exe = str(pythonw)
 
-    script = str(Path(__file__).resolve())
-    params = subprocess.list2cmdline([script, *sys.argv[1:]])
+        script = str(Path(__file__).resolve())
+        params = subprocess.list2cmdline([script, *sys.argv[1:]])
+        workdir = str(Path(script).parent)
 
     try:
         rc = ctypes.windll.shell32.ShellExecuteW(
-            None, "runas", exe, params, str(Path(script).parent), 1
+            None, "runas", exe, params, workdir, 1
         )
     except Exception:  # noqa: BLE001
         log.exception("请求管理员权限时出错")

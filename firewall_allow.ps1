@@ -1,4 +1,4 @@
-# Allow inbound connections for snap-and-show (requires Administrator).
+﻿# Allow inbound connections for snap-and-show (requires Administrator).
 #
 # Why: Windows Firewall blocks all inbound traffic by default; only programs with
 # an allow rule are reachable from the phone. The first time a program listens,

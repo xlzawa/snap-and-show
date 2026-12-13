@@ -5,14 +5,13 @@
 
 from __future__ import annotations
 
+import io
 import ipaddress
 import logging
 import socket
 import time
 from collections import deque
 
-import cv2
-import numpy as np
 import phonesense
 import psutil
 from PIL import Image
@@ -189,12 +188,13 @@ class CameraSource:
             return self._last_image
 
         started = time.perf_counter()
-        array = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
-        if array is None:  # 半帧/损坏帧，沿用上一张
+        try:
+            # 用 Pillow 解码，省掉 opencv + numpy 180MB 的打包体积
+            image = Image.open(io.BytesIO(jpeg)).convert("RGB")
+        except Exception:  # noqa: BLE001 - 半帧/损坏帧，沿用上一张
             return self._last_image
 
-        rgb = cv2.cvtColor(array, cv2.COLOR_BGR2RGB)
-        self._last_image = Image.fromarray(rgb)
+        self._last_image = image
         self._last_jpeg = jpeg
         self.decode_ms = (time.perf_counter() - started) * 1000.0
         self.frames_decoded += 1
