@@ -1,0 +1,6 @@
+﻿phonesense
+opencv-python
+pillow
+pygame
+segno
+winsdk==1.0.0b10

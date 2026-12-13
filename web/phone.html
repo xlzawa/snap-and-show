@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>手机摄像头</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: #111; color: #eee; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif;
+         height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  #video { flex: 1 1 auto; min-height: 0; width: 100%; object-fit: contain; background: #000; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px; flex: none; }
+  .toggles button { flex: 1 1 0; min-width: 0; }
+  .settings { flex-wrap: wrap; }
+  /* 三个参数列排成等宽三格，标签在上、选择框在下，窄屏也不挤 */
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1 1 100%; min-width: 0; }
+  .grid3 label { flex-direction: column; align-items: stretch; gap: 4px; white-space: normal; }
+  .grid3 select { width: 100%; }
+  button, select { font-size: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid #444;
+                   background: #222; color: #eee; }
+  button.primary { background: #2563eb; border-color: #2563eb; }
+  button.on { background: #16a34a; border-color: #16a34a; }
+  button:disabled { opacity: .5; }
+  .camera-pick { display: flex; flex: 1 1 100%; align-items: center; gap: 8px;
+                 font-size: 14px; opacity: .9; white-space: nowrap; }
+  .camera-pick select { flex: 1 1 auto; min-width: 0; font-size: 15px; }
+  label { font-size: 14px; opacity: .85; display: inline-flex; align-items: center; gap: 6px;
+          white-space: nowrap; }
+  label select { flex: 1 1 auto; min-width: 0; }
+  #statusLine { font-size: 13px; color: #9aa4b2; padding: 0 12px 8px; min-height: 18px; flex: none;
+                word-break: break-word; }
+  #statusLine.err { color: #f87171; }
+  #statusLine.ok { color: #4ade80; }
+  #statusLine.warn { color: #fbbf24; }
+  #activate { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column;
+              align-items: center; justify-content: center; gap: 14px; padding: 24px;
+              text-align: center; background: #111; }
+  #activate[hidden] { display: none; }
+  #activate button { font-size: 20px; padding: 16px 32px; background: #2563eb; border-color: #2563eb; }
+  #activate p { margin: 0; font-size: 14px; color: #9aa4b2; line-height: 1.6; }
+  #disconnectBtn { flex: 1 1 auto; background: #2a1416; border-color: #7f1d1d; color: #fca5a5; }
+</style>
+</head>
+<body>
+<!-- 首次点击闸门：这一下是浏览器认可的用户手势，用来申请屏幕常亮 -->
+<div id="activate">
+  <button type="button" id="activateBtn">连接</button>
+  <p>连接后点「开启摄像头」，<br>保持本页在前台、屏幕常亮。</p>
+  <p id="pageVer" style="font-size:12px;opacity:.5"></p>
+  <p id="pageBy" style="font-size:12px;opacity:.5;margin-top:-10px">by xlzawa</p>
+  <p id="pageCredit" style="position:fixed;bottom:16px;font-size:12px;opacity:.45">使用 phonesense</p>
+</div>
+
+<video id="video" playsinline muted></video>
+
+<div class="bar toggles">
+  <button id="camBtn" class="primary">开启摄像头</button>
+</div>
+
+<div class="bar settings">
+  <label class="camera-pick">摄像头
+    <select id="camera">
+      <option value="">默认（后摄）</option>
+    </select>
+  </label>
+  <div class="grid3">
+    <label>分辨率
+      <select id="res">
+        <option value="4k">4K</option>
+        <option value="2.7k">2.7K</option>
+        <option value="1080p" selected>1080P</option>
+        <option value="720p">720P</option>
+      </select>
+    </label>
+    <label>帧率
+      <select id="fps">
+        <option>30</option>
+        <option selected>25</option>
+        <option>20</option>
+      </select>
+    </label>
+    <label>画质
+      <select id="quality">
+        <option value="0.4">低</option>
+        <option value="0.6" selected>中</option>
+        <option value="0.85">高</option>
+      </select>
+    </label>
+  </div>
+</div>
+
+<div id="statusLine"></div>
+
+<div class="bar" id="disconnectBar">
+  <button type="button" id="disconnectBtn">断开</button>
+</div>
+
+<canvas id="canvas" hidden></canvas>
+<!-- Wake Lock 不可用时的兜底：1px 静音视频循环播放，同样能让屏幕不灭 -->
+<video id="keepawake" muted loop playsinline disablepictureinpicture
+       style="position:fixed; left:0; top:0; width:1px; height:1px; opacity:0; pointer-events:none;"></video>
+
+<script>
+const PAGE_VERSION = 'v5';
+document.getElementById('pageVer').textContent = '页面版本 ' + PAGE_VERSION;
+
+const video    = document.getElementById('video');
+const canvas   = document.getElementById('canvas');
+const ctx      = canvas.getContext('2d');
+const camBtn   = document.getElementById('camBtn');
+const cameraSel = document.getElementById('camera');
+const resEl    = document.getElementById('res');
+const fpsEl    = document.getElementById('fps');
+const qualityEl = document.getElementById('quality');
+const statusEl = document.getElementById('statusLine');
+
+// 分辨率档位：ideal 只是期望值，摄像头给不了时浏览器会自动退到最接近的尺寸
+const RESOLUTIONS = {
+  '4k':    [3840, 2160],
+  '2.7k':  [2704, 1520],   // 常见 2.7K 16:9；摄像头给不了会在 settings 里体现真实值
+  '1080p': [1920, 1080],
+  '720p':  [1280, 720],
+};
+
+let cameraChoice = '';        // 选中的 deviceId；空串 = 还没授权，退回 facingMode 默认后摄
+let cameraList = [];          // [{ deviceId, label, facing }]，来自浏览器枚举
+let stream = null;            // MediaStream
+let ws = null;                // 上传用 WebSocket
+let socketReady = null;       // ws 进入 OPEN 时 resolve 的 Promise
+let timer = null;             // 抓帧定时器
+let wakeLock = null;
+let busy = false;             // 背压：上一帧还没发完就跳过这一帧
+let cameraOn = false;
+let camBusy = false;
+
+function videoConstraints() {
+  const [w, h] = RESOLUTIONS[resEl.value] || RESOLUTIONS['4k'];
+  // 选定了具体设备就用 deviceId 精确锁定；没授权/没枚举到时退回 facingMode 后摄
+  const pick = cameraChoice ? { deviceId: { exact: cameraChoice } } : { facingMode: 'environment' };
+  return Object.assign(pick, { width: { ideal: w }, height: { ideal: h } });
+}
+
+// ---- 摄像头列表 ------------------------------------------------------------
+// 浏览器 label 形如 "camera2 0, facing back"，据此判断前/后摄；认不出就标「未知」
+function facingOfLabel(label) {
+  const s = (label || '').toLowerCase();
+  if (/front|user|前置|前摄/.test(s)) return '前摄';
+  if (/back|rear|environment|后置|后摄/.test(s)) return '后摄';
+  return '未知';
+}
+
+// 记住上次用的镜头，下次打开页面还选它（无痕模式下降级为不记忆）
+const CAMERA_KEY = 'snap-show-camera';
+function loadRememberedCamera() {
+  try { return localStorage.getItem(CAMERA_KEY) || ''; } catch (e) { return ''; }
+}
+function rememberCamera(deviceId) {
+  try { if (deviceId) localStorage.setItem(CAMERA_KEY, deviceId); } catch (e) { /* 忽略 */ }
+}
+
+function renderCameraOptions(activeDeviceId) {
+  const prev = activeDeviceId || cameraChoice || loadRememberedCamera() || cameraSel.value;
+  cameraSel.innerHTML = '';
+
+  if (!cameraList.length) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '默认（后摄）';
+    cameraSel.appendChild(opt);
+    cameraChoice = '';
+    return;
+  }
+
+  cameraList.forEach((cam) => {
+    const opt = document.createElement('option');
+    opt.value = cam.deviceId;
+    opt.textContent = cam.facing + ' · ' + cam.label;
+    cameraSel.appendChild(opt);
+  });
+
+  const hit = cameraList.find((cam) => cam.deviceId === prev);
+  cameraChoice = hit ? hit.deviceId : cameraList[0].deviceId;
+  cameraSel.value = cameraChoice;
+  rememberCamera(cameraChoice);
+}
+
+async function refreshCameraList(activeDeviceId) {  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    cameraList = all
+      .filter((d) => d.kind === 'videoinput' && d.deviceId)
+      .map((d, i) => ({
+        deviceId: d.deviceId,
+        label: d.label || ('摄像头 ' + (i + 1)),
+        facing: facingOfLabel(d.label),
+      }));
+    renderCameraOptions(activeDeviceId);
+  } catch (e) {
+    // 枚举失败不影响推流，保留现有下拉项
+  }
+}
+
+function setStatus(msg, cls) {
+  statusEl.textContent = msg || '';
+  statusEl.className = cls || '';
+}
+
+function renderControls() {
+  camBtn.textContent = switching ? '重启中…' : (cameraOn ? '停止摄像头' : '开启摄像头');
+  camBtn.className = cameraOn ? 'on' : 'primary';
+  camBtn.disabled = camBusy;
+}
+
+// ---- 屏幕常亮 --------------------------------------------------------------
+async function acquireWakeLock() {
+  try {
+    if ('wakeLock' in navigator && (!wakeLock || wakeLock.released)) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        if (document.visibilityState === 'visible') acquireWakeLock();
+      });
+    }
+  } catch (e) { /* 非致命，下次手势再试 */ }
+}
+
+const keepAwakeVideo = document.getElementById('keepawake');
+let keepAwakeStarted = false;
+function startScreenKeepAwake() {
+  if (keepAwakeStarted) { keepAwakeVideo.play().catch(() => {}); return; }
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 2;
+    const cx = c.getContext('2d');
+    let on = false;
+    setInterval(() => { on = !on; cx.fillStyle = on ? '#000' : '#010101'; cx.fillRect(0, 0, 2, 2); }, 1000);
+    keepAwakeVideo.srcObject = c.captureStream();
+    keepAwakeStarted = true;
+    keepAwakeVideo.play().catch(() => {});
+  } catch (e) { /* 不支持 captureStream 就只靠 Wake Lock */ }
+}
+
+function keepScreenOn() {
+  acquireWakeLock();
+  if (!('wakeLock' in navigator)) startScreenKeepAwake();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  acquireWakeLock();
+  if (keepAwakeStarted) keepAwakeVideo.play().catch(() => {});
+});
+document.addEventListener('pointerdown', keepScreenOn);
+
+// ---- 上传 WebSocket --------------------------------------------------------
+function ensureSocket() {
+  if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
+    return socketReady;
+  }
+  const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ingest';
+  ws = new WebSocket(wsUrl);
+  ws.binaryType = 'arraybuffer';
+  socketReady = new Promise((resolve, reject) => {
+    ws.addEventListener('open', () => resolve(), { once: true });
+    ws.addEventListener('error', () => reject(new Error('连接失败')), { once: true });
+  });
+  ws.onclose = onSocketClose;
+  return socketReady;
+}
+
+function onSocketClose(ev) {
+  const why = ev.reason || (ev.code === 1001 ? '已有另一台手机接入' : '连接已断开（' + ev.code + '）');
+  ws = null;
+  socketReady = null;
+  stopCamera();
+  renderControls();
+  setStatus('已断开：' + why, 'warn');
+  showGate();
+}
+
+// ---- 会话 ----------------------------------------------------------------
+const gate = document.getElementById('activate');
+const connectBtn = document.getElementById('activateBtn');
+const disconnectBtn = document.getElementById('disconnectBtn');
+
+function showGate() {
+  gate.hidden = false;
+  connectBtn.disabled = false;
+  connectBtn.textContent = '连接';
+}
+
+async function connect() {
+  keepScreenOn();
+  if (connectBtn.disabled) return;
+  connectBtn.disabled = true;
+  connectBtn.textContent = '连接中…';
+  try {
+    await ensureSocket();
+    gate.hidden = true;
+    setStatus('已连接，点「开启摄像头」开始推流', 'ok');
+  } catch (e) {
+    setStatus('连接失败：' + e.message, 'err');
+    showGate();
+  }
+}
+
+function disconnect() {
+  if (ws) {
+    ws.onclose = null;
+    try { ws.close(); } catch (e) {}
+    ws = null;
+    socketReady = null;
+  }
+  stopCamera();
+  renderControls();
+  setStatus('已断开', '');
+  showGate();
+}
+
+// ---- 摄像头 --------------------------------------------------------------
+async function onCamClick() {
+  keepScreenOn();
+  if (camBusy) return;
+  if (cameraOn) {
+    stopCamera();
+    renderControls();
+    setStatus('摄像头已停止', '');
+    return;
+  }
+  camBusy = true; renderControls();
+  try {
+    setStatus('正在请求摄像头权限…', 'warn');
+    await openCameraRetry();
+    await ensureSocket();
+    cameraOn = true;
+    startCaptureLoop();
+    setStatus(streamInfo(), 'ok');
+  } catch (e) {
+    setStatus('摄像头启动失败：' + e.message, 'err');
+    stopCamera();
+  } finally {
+    camBusy = false; renderControls();
+  }
+}
+
+// 释放 video 元素对流的引用：安卓上只 stop() 轨道而不解绑，摄像头往往还被占着，
+// 紧接着的 getUserMedia 就会报 "Could not start video source"（NotReadableError）。
+function releaseVideo() {
+  try { video.pause(); } catch (e) { /* 忽略 */ }
+  try { video.srcObject = null; } catch (e) { /* 忽略 */ }
+}
+
+async function openCamera() {
+  const next = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(), audio: false });
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  releaseVideo();
+  stream = next;
+  video.srcObject = stream;
+  try { await video.play(); } catch (e) { /* 自动播放差异，非致命 */ }
+
+  // 记下真正打开的那个设备，并刷新下拉（授权后 label 才有内容）
+  const track = stream.getVideoTracks()[0];
+  const usedId = track && track.getSettings ? track.getSettings().deviceId : '';
+  if (usedId) cameraChoice = usedId;
+  refreshCameraList(cameraChoice);
+}
+
+// 摄像头释放有延迟，一次失败通常再等一会儿就能开：递增退避重试
+async function openCameraRetry(attempts = 3) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await openCamera();
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (i < attempts - 1) {
+        setStatus('摄像头暂时被占用，重试第 ' + (i + 1) + ' 次…', 'warn');
+        await sleep(300 * (i + 1));
+      }
+    }
+  }
+  throw lastErr;
+}
+
+function streamInfo() {
+  const track = stream && stream.getVideoTracks()[0];
+  const s = track ? track.getSettings() : {};
+  return '推流中 ' + (s.width || '?') + '×' + (s.height || '?') +
+         ' @ ' + fpsEl.value + 'fps · ' + (s.frameRate ? Math.round(s.frameRate) + 'fps 上限' : '');
+}
+
+function startCaptureLoop() {
+  if (timer) { clearInterval(timer); timer = null; }
+  const fps = parseInt(fpsEl.value, 10) || 30;
+  const quality = parseFloat(qualityEl.value) || 0.6;
+  const track = stream.getVideoTracks()[0];
+  const { width, height } = track.getSettings();
+  canvas.width  = width  || 1280;
+  canvas.height = height || 720;
+
+  timer = setInterval(() => {
+    if (busy || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    busy = true;
+    canvas.toBlob((blob) => {
+      if (blob && ws && ws.readyState === WebSocket.OPEN) {
+        blob.arrayBuffer().then((buf) => {
+          try { ws.send(buf); } catch (e) { /* 丢了就丢下一帧 */ }
+          busy = false;
+        });
+      } else {
+        busy = false;
+      }
+    }, 'image/jpeg', quality);
+  }, Math.round(1000 / fps));
+}
+
+function stopCamera() {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  releaseVideo();
+  cameraOn = false;
+  busy = false;
+}
+
+// ---- 镜头 / 参数 ----------------------------------------------------------
+// 切换参数或镜头一律「先停后开」：手机摄像头常常不能直接换流，
+// 直接 getUserMedia 会报 NotReadableError，所以显式 stop + 短暂等待再重新打开。
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let switching = false;
+let pendingChange = false;      // 重启期间又改了参数，等这次完成后再跑一轮
+
+async function applyCameraChange() {
+  if (!cameraOn) return;        // 没在推流就只记住参数，下次开启生效
+  if (switching) { pendingChange = true; return; }
+  switching = true;
+  camBusy = true; renderControls();
+  try {
+    // 统一「先停后开」：手机上直接换流几乎必失败，停干净再重开反而更快更稳
+    stopCamera();
+    setStatus('正在重启摄像头…', 'warn');
+    await sleep(150);                   // 给驱动/硬件释放上一个流的时间
+    await openCameraRetry();
+    cameraOn = true;
+    startCaptureLoop();
+    setStatus(streamInfo(), 'ok');
+  } catch (e) {
+    cameraOn = false;
+    setStatus('重启摄像头失败：' + e.message, 'err');
+  } finally {
+    switching = false; camBusy = false; renderControls();
+    if (pendingChange) { pendingChange = false; applyCameraChange(); }
+  }
+}
+
+// 换镜头：下拉里选中的 deviceId 直接用于下一次 getUserMedia
+cameraSel.addEventListener('change', () => {
+  cameraChoice = cameraSel.value;
+  rememberCamera(cameraChoice);
+  applyCameraChange();
+});
+
+// 分辨率、帧率、画质任意一项变化都重启摄像头，保证新参数真正生效
+resEl.addEventListener('change', applyCameraChange);
+fpsEl.addEventListener('change', applyCameraChange);
+qualityEl.addEventListener('change', applyCameraChange);
+
+camBtn.addEventListener('click', onCamClick);
+renderControls();
+refreshCameraList();          // 已授权过的会话，打开页面就能列出设备名
+
+connectBtn.addEventListener('click', connect);
+disconnectBtn.addEventListener('click', disconnect);
+
+acquireWakeLock();
+</script>
+</body>
+</html>

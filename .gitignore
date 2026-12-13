@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# 运行时产物（每次运行自动重建）
+certs/
+download/
+logs/
+captures/
+phone_qr.png
+_fw_*.ps1
+_fw_*.log
+pip-*/
+
+# 手机端页面与测试台的临时产物
+web/_preview.html
+tests/camera_enum/report.json
+tests/camera_enum/report.jsonl
+
+# 音频素材：mp3/flac/m4a 不入库（体积大、有版权）
+*.mp3
+*.flac
+*.m4a

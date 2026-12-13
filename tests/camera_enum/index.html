@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101014">
+<title>摄像头枚举测试</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: #101014; color: #e8e8ee;
+    font: 15px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { position: sticky; top: 0; z-index: 5; background: #101014; padding: 12px 14px 10px;
+    border-bottom: 1px solid #26262e; }
+  h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  .row { display: flex; gap: 8px; }
+  button { flex: 1; border: 0; border-radius: 10px; padding: 13px 12px; font-size: 15px;
+    font-weight: 600; color: #fff; background: #2a2a33; }
+  button.primary { background: #1a6dff; }
+  button:disabled { opacity: .5; }
+  #status { padding: 10px 14px; color: #9a9aa8; font-size: 13px; word-break: break-word; }
+  #summary { padding: 0 14px 6px; font-size: 14px; }
+  #summary b { color: #6ea8ff; font-size: 18px; }
+  main { padding: 6px 14px 30px; display: grid; gap: 12px; }
+  .card { background: #191920; border: 1px solid #26262e; border-radius: 12px; padding: 10px; }
+  .card .top { display: flex; gap: 10px; align-items: flex-start; }
+  .card img { width: 116px; height: 87px; object-fit: cover; border-radius: 8px; background: #000; flex: none; }
+  .card h2 { margin: 0 0 2px; font-size: 14px; font-weight: 600; word-break: break-all; }
+  .card .meta { font-size: 12px; color: #9a9aa8; word-break: break-all; }
+  .card .caps { font-size: 12px; color: #7f7f8f; margin-top: 6px; }
+  .badge { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 6px;
+    background: #26262e; color: #b9b9c8; margin-left: 6px; vertical-align: 1px; }
+  .err { color: #ff8a80; }
+</style>
+</head>
+<body>
+<header>
+  <h1>手机摄像头枚举测试</h1>
+  <div class="row">
+    <button id="btnScan" class="primary">开始检测</button>
+    <button id="btnReport">重新上报</button>
+  </div>
+</header>
+
+<div id="status">点「开始检测」：会先申请一次摄像头权限，再逐个打开每个 videoinput。</div>
+<div id="summary"></div>
+<main id="list"></main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let devices = [];        // enumerateDevices 的原始条目
+let results = [];        // 每个设备的探测结果
+let busy = false;
+
+function setStatus(text, kind) {
+  const el = $('status');
+  el.textContent = text;
+  el.className = kind === 'err' ? 'err' : '';
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function enumerate() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+    throw new Error('这个浏览器没有 enumerateDevices（需要 HTTPS 或 localhost）');
+  }
+  const all = await navigator.mediaDevices.enumerateDevices();
+  return all.filter((d) => d.kind === 'videoinput');
+}
+
+// 权限申请：label 只有在拿到权限之后才会显示，所以必须先开一次
+async function requestPermission() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  stream.getTracks().forEach((t) => t.stop());
+}
+
+function fmtCaps(caps) {
+  const keys = ['facingMode', 'zoom', 'focusMode', 'torch', 'whiteBalanceMode', 'exposureMode', 'width', 'height'];
+  const out = [];
+  keys.forEach((k) => {
+    if (caps[k] === undefined) return;
+    const v = caps[k];
+    if (v && typeof v === 'object' && 'min' in v && 'max' in v) out.push(k + ' ' + v.min + '~' + v.max);
+    else if (Array.isArray(v)) out.push(k + ' ' + v.join(','));
+    else if (v === true) out.push(k);
+    else if (v !== false) out.push(k + ' ' + v);
+  });
+  return out.join(' · ');
+}
+
+async function probe(device, index) {
+  const result = { index, deviceId: device.deviceId, label: device.label, groupId: device.groupId };
+  let stream = null;
+  let video = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: device.deviceId } },
+      audio: false,
+    });
+    const track = stream.getVideoTracks()[0];
+    const settings = track.getSettings ? track.getSettings() : {};
+    let caps = {};
+    try { caps = track.getCapabilities ? track.getCapabilities() : {}; } catch (e) { caps = {}; }
+
+    // 抓一帧做缩略图，确认这个 id 真的对应一个能出画面的镜头
+    video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    await sleep(400);
+    const w = video.videoWidth || settings.width || 320;
+    const h = video.videoHeight || settings.height || 240;
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+    result.shot = canvas.toDataURL('image/jpeg', 0.5);
+    result.settings = {
+      width: settings.width, height: settings.height, frameRate: settings.frameRate,
+      facingMode: settings.facingMode, aspectRatio: settings.aspectRatio,
+    };
+    result.caps = caps;
+  } catch (e) {
+    result.error = e.name + ': ' + e.message;
+  } finally {
+    if (video) { try { video.pause(); video.srcObject = null; } catch (e) {} }
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+  }
+  return result;
+}
+
+function card(result) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  const st = result.settings || {};
+  const res = st.width ? st.width + '×' + st.height + ' @ ' + (st.frameRate || '?') + 'fps' : '未知分辨率';
+  const facing = st.facingMode || '?';
+  el.innerHTML = `
+    <div class="top">
+      ${result.shot ? `<img src="${result.shot}" alt="">` : '<div class="err" style="width:116px">无画面</div>'}
+      <div style="min-width:0">
+        <h2>#${result.index} ${escapeHtml(result.label || '(无 label)')}<span class="badge">${facing}</span></h2>
+        <div class="meta">${res}</div>
+        <div class="meta">deviceId ${escapeHtml((result.deviceId || '').slice(0, 18))}…</div>
+        ${result.error ? `<div class="meta err">${escapeHtml(result.error)}</div>` : ''}
+      </div>
+    </div>
+    ${result.caps && Object.keys(result.caps).length ? `<div class="caps">${escapeHtml(fmtCaps(result.caps))}</div>` : ''}
+  `;
+  return el;
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function render() {
+  $('list').innerHTML = '';
+  results.forEach((r) => $('list').appendChild(card(r)));
+  const ok = results.filter((r) => !r.error).length;
+  $('summary').innerHTML = results.length
+    ? `浏览器暴露 <b>${results.length}</b> 个 videoinput，其中 <b>${ok}</b> 个能打开`
+    : '';
+}
+
+async function scan() {
+  if (busy) return;
+  busy = true;
+  $('btnScan').disabled = true;
+  $('btnReport').disabled = true;
+  results = [];
+  render();
+  try {
+    setStatus('正在申请摄像头权限…');
+    await requestPermission();
+    setStatus('正在枚举设备…');
+    devices = await enumerate();
+    if (!devices.length) {
+      setStatus('enumerateDevices 一个 videoinput 都没返回', 'err');
+      return;
+    }
+    for (let i = 0; i < devices.length; i++) {
+      setStatus(`正在检测 ${i + 1}/${devices.length}：${devices[i].label || '(无 label)'}`);
+      const r = await probe(devices[i], i);
+      results.push(r);
+      render();
+    }
+    const ok = results.filter((r) => !r.error).length;
+    setStatus(`检测完成：${devices.length} 个 videoinput，${ok} 个能正常出画面`);
+    await sendReport();
+  } catch (e) {
+    setStatus('检测失败：' + e.name + ': ' + e.message, 'err');
+  } finally {
+    busy = false;
+    $('btnScan').disabled = false;
+    $('btnReport').disabled = false;
+  }
+}
+
+async function sendReport() {
+  const payload = {
+    ua: navigator.userAgent,
+    at: new Date().toISOString(),
+    devices: results.map((r) => ({
+      index: r.index, deviceId: r.deviceId, label: r.label, groupId: r.groupId,
+      settings: r.settings || null, caps: r.caps || null, error: r.error || null,
+    })),
+  };
+  try {
+    const resp = await fetch('report', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    setStatus($('status').textContent + '（已上报到电脑）');
+  } catch (e) {
+    setStatus($('status').textContent + '（上报失败：' + e.message + '）', 'err');
+  }
+}
+
+$('btnScan').addEventListener('click', scan);
+$('btnReport').addEventListener('click', () => { if (results.length) sendReport(); });
+
+// ?auto=1 供无人值守自检：加载后自动跑一遍
+if (new URLSearchParams(location.search).get('auto') === '1') {
+  window.addEventListener('load', () => setTimeout(scan, 300));
+}
+</script>
+</body>
+</html>
