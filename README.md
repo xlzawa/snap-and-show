@@ -94,9 +94,12 @@ dist\snap-and-show\
 ├── bgm\                   背景音乐（用户自己放）
 ├── _internal\             Python 运行时 + web/ + tools/，勿删
 └── 使用说明.txt
-dist\snap-and-show-v1.0.0-win64.zip   ← 直接分发这个
+dist\snap-and-show-v1.0.0-win64.zip   ← 只在 Release 附件里，不入库
 ```
 
+- 分发包从 **[Releases](https://github.com/xlzawa/snap-and-show/releases)** 下载；
+  仓库里只保留 `dist\snap-and-show\` 的展开目录，zip 作为 Release 资源上传（避免仓库里
+  同一份内容存两份）。
 - **onedir** 而不是 onefile：启动快、不需要每次解压到临时目录，杀毒软件误报也少。
 - exe 清单是 `asInvoker`：双击后由程序自己决定是否 `ShellExecute(runas)` 提权，
   这样既保留「一次 UAC 直接启动」，又留了 `--no-elevate` 用于调试。

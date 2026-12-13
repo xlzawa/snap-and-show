@@ -27,6 +27,9 @@ dist/snap-and-show/logs/
 dist/snap-and-show/certs/
 dist/snap-and-show/download/
 
+# 分发包 zip 上传到 GitHub Release，不放进仓库（避免同一份内容存两次）
+dist/*.zip
+
 # 音频素材：mp3/flac/m4a 不入库（体积大、有版权）
 *.mp3
 *.flac
